@@ -51,28 +51,9 @@ class _OverlayShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      // Tapping the dark backdrop = dismiss
-      onTap: () => onResult({'dismissed': true}),
-      child: Container(
-        color: Colors.black.withValues(alpha: 0.65),
-        alignment: Alignment.bottomCenter,
-        child: GestureDetector(
-          onTap: () {}, // absorb taps inside the card
-          child: Container(
-            margin: const EdgeInsets.fromLTRB(12, 0, 12, 24),
-            decoration: BoxDecoration(
-              color: _kCard,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: _kBorder),
-              boxShadow: [
-                BoxShadow(color: _kPurple.withValues(alpha: 0.15), blurRadius: 40),
-              ],
-            ),
-            child: _buildBody(context),
-          ),
-        ),
-      ),
+    return Container(
+      alignment: Alignment.center,
+      child: _buildBody(context),
     );
   }
 
@@ -226,74 +207,66 @@ class _ConfirmDataWidgetState extends State<ConfirmDataWidget> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _title(widget.args['title'] as String? ?? 'Is this correct?'),
-          const SizedBox(height: 12),
-          ..._fields.asMap().entries.map((e) {
-            final f = e.value;
-            return Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.04),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: _kBorder),
-              ),
-              child: Row(children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(f['label'] as String? ?? '', style: const TextStyle(color: _kSubtext, fontSize: 11, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 2),
-                  Text(f['value'] as String? ?? '', style: const TextStyle(color: _kText, fontSize: 14)),
-                ])),
-                GestureDetector(
-                  onTap: () => _editField(e.key, f),
-                  child: const Icon(Icons.edit_rounded, color: _kSubtext, size: 18),
-                ),
-              ]),
-            );
-          }),
-          const SizedBox(height: 8),
-          _gradientButton(label: 'Confirm', onTap: () => widget.onResult({'confirmed': true, 'fields': _fields})),
-          const SizedBox(height: 8),
+          _title(widget.args['title'] as String? ?? 'Please confirm your details'),
+          const SizedBox(height: 16),
+          Container(
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.04),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: _kBorder),
+            ),
+            child: Column(
+              children: _fields.asMap().entries.map((e) {
+                final f = e.value;
+                final isLast = e.key == _fields.length - 1;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                  decoration: BoxDecoration(
+                    border: isLast ? null : const Border(bottom: BorderSide(color: _kBorder)),
+                  ),
+                  child: Row(children: [
+                    Expanded(child: Text(f['label'] as String? ?? '', style: const TextStyle(color: _kSubtext, fontSize: 14))),
+                    Text(f['value'] as String? ?? '', style: const TextStyle(color: _kText, fontSize: 14, fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 12),
+                    GestureDetector(
+                      onTap: () {
+                        HapticFeedback.lightImpact();
+                        widget.onResult({'confirmed': false, 'rejected_field': f['label'], 'fields': _fields});
+                      },
+                      child: const Icon(Icons.edit_outlined, color: _kSubtext, size: 18),
+                    ),
+                  ]),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 24),
           GestureDetector(
-            onTap: () => widget.onResult({'confirmed': false, 'fields': _fields}),
+            onTap: () {
+              HapticFeedback.mediumImpact();
+              widget.onResult({'confirmed': true, 'fields': _fields});
+            },
+            child: Container(
+              height: 52,
+              decoration: BoxDecoration(
+                color: const Color(0xFFB0C4DE),
+                borderRadius: BorderRadius.circular(26),
+              ),
+              alignment: Alignment.center,
+              child: const Text('Looks good', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w600, fontSize: 15)),
+            ),
+          ),
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () {
+              HapticFeedback.lightImpact();
+              widget.onResult({'confirmed': false, 'fields': _fields});
+            },
             child: Container(
               height: 44,
               alignment: Alignment.center,
-              child: const Text('Make changes', style: TextStyle(color: _kSubtext, fontSize: 14)),
+              child: const Text("No, that's wrong", style: TextStyle(color: _kSubtext, fontSize: 14)),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _editField(int index, Map<String, dynamic> field) {
-    final ctrl = TextEditingController(text: field['value'] as String? ?? '');
-    showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: _kCard,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text(field['label'] as String? ?? '', style: const TextStyle(color: _kText)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: _kText),
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: Colors.white.withValues(alpha: 0.06),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _kBorder)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: _kPurple)),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel', style: TextStyle(color: _kSubtext))),
-          TextButton(
-            onPressed: () {
-              setState(() => _fields[index] = {...field, 'value': ctrl.text});
-              Navigator.pop(context);
-            },
-            child: const Text('Save', style: TextStyle(color: _kPurple)),
           ),
         ],
       ),
@@ -317,24 +290,47 @@ class ShowSummaryWidget extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _title(args['title'] as String? ?? "Here's a summary"),
-          const SizedBox(height: 12),
-          ...fields.map((f) => Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          _title(args['title'] as String? ?? "Your details have been submitted"),
+          const SizedBox(height: 16),
+          Container(
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.04),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(16),
               border: Border.all(color: _kBorder),
             ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(f['label'] as String? ?? '', style: const TextStyle(color: _kSubtext, fontSize: 11, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 2),
-              Text(f['value'] as String? ?? '', style: const TextStyle(color: _kText, fontSize: 14)),
-            ]),
-          )),
-          const SizedBox(height: 8),
-          _gradientButton(label: 'Got it', onTap: () => onResult({'dismissed': true})),
+            child: Column(
+              children: fields.asMap().entries.map((e) {
+                final f = e.value;
+                final isLast = e.key == fields.length - 1;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                  decoration: BoxDecoration(
+                    border: isLast ? null : const Border(bottom: BorderSide(color: _kBorder)),
+                  ),
+                  child: Row(children: [
+                    Expanded(child: Text(f['label'] as String? ?? '', style: const TextStyle(color: _kSubtext, fontSize: 14))),
+                    Text(f['value'] as String? ?? '', style: const TextStyle(color: _kText, fontSize: 14, fontWeight: FontWeight.w600)),
+                  ]),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 24),
+          GestureDetector(
+            onTap: () {
+              HapticFeedback.mediumImpact();
+              onResult({'dismissed': true});
+            },
+            child: Container(
+              height: 52,
+              decoration: BoxDecoration(
+                color: const Color(0xFFB0C4DE),
+                borderRadius: BorderRadius.circular(26),
+              ),
+              alignment: Alignment.center,
+              child: const Text('Got it', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w600, fontSize: 15)),
+            ),
+          ),
         ],
       ),
     );
@@ -352,6 +348,7 @@ class EnterNumberWidget extends StatefulWidget {
 
 class _EnterNumberWidgetState extends State<EnterNumberWidget> {
   String _value = '';
+  bool _submitted = false;
 
   @override
   void initState() {
@@ -424,9 +421,23 @@ class _EnterNumberWidgetState extends State<EnterNumberWidget> {
               ),
             )),
             const SizedBox(width: 8),
-            Expanded(flex: 2, child: _gradientButton(
-              label: 'Confirm',
-              onTap: () { if (_value.isNotEmpty) widget.onResult({'value': _value}); },
+            Expanded(flex: 2, child: GestureDetector(
+              onTap: () {
+                HapticFeedback.mediumImpact();
+                if (_value.isNotEmpty && !_submitted) {
+                  _submitted = true;
+                  widget.onResult({'value': _value});
+                }
+              },
+              child: Container(
+                height: 48,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF4A4F58),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                alignment: Alignment.center,
+                child: const Text('Confirm', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 15)),
+              ),
             )),
           ]),
         ],
@@ -462,6 +473,7 @@ class EnterTextWidget extends StatefulWidget {
 
 class _EnterTextWidgetState extends State<EnterTextWidget> {
   late TextEditingController _ctrl;
+  bool _submitted = false;
 
   @override
   void initState() {
@@ -488,28 +500,39 @@ class _EnterTextWidgetState extends State<EnterTextWidget> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _title(widget.args['title'] as String? ?? ''),
-          _subtitle(widget.args['subtitle'] as String?),
+          _title(widget.args['title'] as String? ?? 'Enter text'),
+          if (widget.args['subtitle'] != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(widget.args['subtitle'] as String, style: const TextStyle(color: _kSubtext, fontSize: 13)),
+              ),
+            ),
+          const SizedBox(height: 12),
           TextField(
             controller: _ctrl,
             autofocus: true,
+            style: const TextStyle(color: _kText),
             keyboardType: _keyboardType,
-            maxLength: (widget.args['max_length'] as int?) ?? 200,
-            style: const TextStyle(color: _kText, fontSize: 15),
+            textInputAction: TextInputAction.done,
+            onSubmitted: (v) {
+              if (v.isNotEmpty && !_submitted) {
+                _submitted = true;
+                widget.onResult({'value': v});
+              }
+            },
             decoration: InputDecoration(
-              hintText: widget.args['placeholder'] as String? ?? 'Type here…',
-              hintStyle: const TextStyle(color: _kSubtext),
-              counterStyle: const TextStyle(color: _kSubtext, fontSize: 11),
               filled: true,
-              fillColor: Colors.white.withValues(alpha: 0.05),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _kBorder)),
               enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _kBorder)),
               focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: _kPurple, width: 1.5)),
             ),
           ),
           const SizedBox(height: 12),
           _gradientButton(label: 'Confirm', onTap: () {
-            if (_ctrl.text.trim().isNotEmpty) widget.onResult({'value': _ctrl.text.trim()});
+            if (_ctrl.text.trim().isNotEmpty && !_submitted) {
+              _submitted = true;
+              widget.onResult({'value': _ctrl.text.trim()});
+            }
           }),
         ],
       ),

@@ -3,7 +3,7 @@ import 'package:hamsa_voice_flutter/hamsa_voice_flutter.dart';
 import '../services/share_link_service.dart';
 import '../models/share_link_resolution.dart';
 import '../config/app_config.dart';
-
+import '../constants/render_engine_constants.dart';
 // UI-specific connection status mapping
 enum ConnectionStatus { disconnected, connecting, connected, error }
 
@@ -11,14 +11,15 @@ class VoiceAgentState {
   final ConnectionStatus status;
   final String? errorMessage;
   final bool isMicMuted;
-  final bool isAgentSpeaking;
+  final HamsaAgentState agentState;
   final bool isPaused;
   final bool isSpeakerOn;
   final double volume;
 
-  /// The active tool call from the Render Engine, if any.
-  /// null = no tool overlay to show.
-  final HamsaToolCall? activeToolCall;
+  /// The queue of active tool calls from the Render Engine.
+  final List<HamsaToolCall> toolCalls;
+  /// The index of the currently active tool call in the queue.
+  final int currentToolIndex;
 
   /// Whether this session was started in interactive mode.
   final bool isInteractive;
@@ -26,43 +27,53 @@ class VoiceAgentState {
   /// Resolved agent name from the share link.
   final String? agentName;
 
+  /// The active transcription context sent by the agent.
+  final String? agentContext;
+
   VoiceAgentState({
     this.status = ConnectionStatus.disconnected,
     this.errorMessage,
     this.isMicMuted = false,
-    this.isAgentSpeaking = false,
+    this.agentState = HamsaAgentState.idle,
     this.isPaused = false,
     this.isSpeakerOn = false,
     this.volume = 1.0,
-    this.activeToolCall,
+    this.toolCalls = const [],
+    this.currentToolIndex = 0,
     this.isInteractive = false,
     this.agentName,
+    this.agentContext,
   });
 
   VoiceAgentState copyWith({
     ConnectionStatus? status,
     String? errorMessage,
     bool? isMicMuted,
-    bool? isAgentSpeaking,
+    HamsaAgentState? agentState,
     bool? isPaused,
     bool? isSpeakerOn,
     double? volume,
-    HamsaToolCall? activeToolCall,
-    bool clearToolCall = false,
+    List<HamsaToolCall>? toolCalls,
+    int? currentToolIndex,
+    bool clearToolCalls = false,
     bool? isInteractive,
     String? agentName,
+    String? agentContext,
+    bool clearContext = false,
   }) {
     return VoiceAgentState(
       status: status ?? this.status,
       errorMessage: errorMessage,
       isMicMuted: isMicMuted ?? this.isMicMuted,
-      isAgentSpeaking: isAgentSpeaking ?? this.isAgentSpeaking,
+      agentState: agentState ?? this.agentState,
       isPaused: isPaused ?? this.isPaused,
       isSpeakerOn: isSpeakerOn ?? this.isSpeakerOn,
       volume: volume ?? this.volume,
-      activeToolCall: clearToolCall ? null : (activeToolCall ?? this.activeToolCall),
+      toolCalls: clearToolCalls ? [] : (toolCalls ?? this.toolCalls),
+      currentToolIndex: clearToolCalls ? 0 : (currentToolIndex ?? this.currentToolIndex),
       isInteractive: isInteractive ?? this.isInteractive,
       agentName: agentName ?? this.agentName,
+      agentContext: clearContext ? null : (agentContext ?? this.agentContext),
     );
   }
 }
@@ -151,22 +162,25 @@ class VoiceAgentNotifier extends Notifier<VoiceAgentState> {
         if (state.status != ConnectionStatus.error) {
           state = state.copyWith(
             status: ConnectionStatus.disconnected,
-            clearToolCall: true,
+            clearToolCalls: true,
           );
         }
       } else if (sdkStatus == HamsaConnectionStatus.error) {
         state = state.copyWith(
           status: ConnectionStatus.error,
-          clearToolCall: true,
+          clearToolCalls: true,
         );
       }
     };
 
     // ── Agent speaking state ───────────────────────────────────────────────
     _agent!.onAgentStateChanged = (agentState) {
-      state = state.copyWith(
-        isAgentSpeaking: agentState == HamsaAgentState.speaking,
-      );
+      state = state.copyWith(agentState: agentState);
+    };
+
+    // ── Agent transcription context ─────────────────────────────────────────
+    _agent!.onAgentContextReceived = (contextText) {
+      state = state.copyWith(agentContext: contextText);
     };
 
     // ── Errors ────────────────────────────────────────────────────────────
@@ -180,7 +194,7 @@ class VoiceAgentNotifier extends Notifier<VoiceAgentState> {
       state = state.copyWith(
         errorMessage: userMessage,
         status: ConnectionStatus.error,
-        clearToolCall: true,
+        clearToolCalls: true,
       );
     };
 
@@ -192,19 +206,38 @@ class VoiceAgentNotifier extends Notifier<VoiceAgentState> {
         print('🔔 ARGUMENTS: ${toolCall.args}');
         print('=====================================================');
         
-        if (toolCall.name == 'dismiss_tool_ui') {
+        if (toolCall.name == 'dismiss_tool_ui' || toolCall.name == 'clear_queue') {
           // Clear the overlay — no UI to show
-          state = state.copyWith(clearToolCall: true);
+          state = state.copyWith(clearToolCalls: true, clearContext: true);
         } else {
-          // show_info and all blocking tools: set as active
-          state = state.copyWith(activeToolCall: toolCall);
+          // Deduplicate: ignore if we already have this exact tool in the queue
+          final isDuplicate = state.toolCalls.any((t) => t.name == toolCall.name && t.args.toString() == toolCall.args.toString());
+          if (!isDuplicate) {
+            // Append to queue
+            state = state.copyWith(toolCalls: [...state.toolCalls, toolCall]);
+          }
         }
       };
     }
 
 
     try {
-      await _agent!.start(agentId, interactiveAgent: interactiveAgent);
+      final Map<String, dynamic>? customParams = interactiveAgent
+          ? {
+              'render-agent': 'true',
+              'render-agent-tools': RenderEngineConstants.toolsJson,
+              'render-agent-system-prompt': RenderEngineConstants.systemPrompt,
+              'render-engine': 'true',
+              'render-engine-tools': RenderEngineConstants.toolsJson,
+              'render-engine-system-prompt': RenderEngineConstants.systemPrompt,
+            }
+          : null;
+
+      await _agent!.start(
+        agentId,
+        customParams: customParams,
+        customTools: interactiveAgent ? RenderEngineConstants.voiceAgentTools : null,
+      );
       state = state.copyWith(isSpeakerOn: _agent!.isSpeakerphoneOn);
     } catch (e) {
       // error is handled via onError callback
@@ -216,12 +249,63 @@ class VoiceAgentNotifier extends Notifier<VoiceAgentState> {
     state = VoiceAgentState();
   }
 
-  /// Submit the user's result for the active tool call and dismiss the overlay.
+  /// Submit the user's result for the active tool call and advance to the next.
   void submitToolResult(Map<String, dynamic> result) {
-    final callId = state.activeToolCall?.callId;
-    if (callId == null) return;
-    _agent?.resolveToolCall(callId, result);
-    state = state.copyWith(clearToolCall: true);
+    if (_agent == null || state.toolCalls.isEmpty || state.currentToolIndex >= state.toolCalls.length) return;
+    
+    final currentCall = state.toolCalls[state.currentToolIndex];
+    _agent!.resolveToolCall(currentCall.callId, result);
+
+    // ── Voice Mirror ──────────────────────────────────────────────────────────
+    String? mirrorLine;
+    final String toolName = currentCall.name;
+    final Map<String, dynamic> args = currentCall.args;
+    final String? title = (args['title'] ?? args['question']) as String?;
+
+    String fmt(String value) => (title != null && title.trim().isNotEmpty) ? '${title.trim()}: $value' : value;
+
+    if (toolName == 'show_options') {
+      final label = (result['selected_label'] ?? result['selected_id']) as String?;
+      if (label != null) mirrorLine = fmt(label);
+    } else if (toolName == 'ask_yes_no') {
+      final ans = (result['chosen_label'] ?? result['answer']) as String?;
+      if (ans != null) mirrorLine = fmt(ans);
+    } else if (toolName == 'confirm_data') {
+      final bool confirmed = result['confirmed'] == true;
+      final List fields = result['fields'] as List? ?? [];
+      final bits = fields.map((f) => '${f['label']}: ${f['value']}').join(', ');
+      if (!confirmed) {
+        final rejectedField = result['rejected_field'] as String?;
+        if (rejectedField != null) {
+          mirrorLine = 'I clicked Edit on the "$rejectedField" field. It is incorrect. Please ask me for my correct $rejectedField.';
+        } else {
+          mirrorLine = 'I rejected the confirmation — one or more of these details is wrong. Please ask me which field to correct. The fields shown were: $bits';
+        }
+      } else {
+        mirrorLine = 'I confirm $bits';
+      }
+      if (mirrorLine.length > 480) {
+        mirrorLine = '${mirrorLine.substring(0, 480)}…';
+      }
+    } else if (toolName == 'enter_number' || toolName == 'enter_text' || toolName == 'pick_date') {
+      final val = result['value'] as String?;
+      if (val != null && val.trim().isNotEmpty) {
+        mirrorLine = fmt(val.trim());
+      }
+    }
+
+    if (mirrorLine != null && mirrorLine.isNotEmpty) {
+      _agent!.sendInput(mirrorLine);
+    }
+    // ──────────────────────────────────────────────────────────────────────────
+    
+    if (state.currentToolIndex + 1 < state.toolCalls.length) {
+      // Move to next tool in the carousel
+      state = state.copyWith(currentToolIndex: state.currentToolIndex + 1);
+    } else {
+      // All done, hide the UI
+      state = state.copyWith(clearToolCalls: true);
+    }
   }
 
   Future<void> toggleMute() async {

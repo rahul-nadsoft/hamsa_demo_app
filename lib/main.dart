@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'dart:math' as math;
+import 'package:hamsa_voice_flutter/hamsa_voice_flutter.dart';
 import 'providers/voice_agent_provider.dart';
 import 'screens/api_logs_screen.dart';
 import 'widgets/interactive_ui.dart';
+import 'widgets/shader_orb.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,110 +37,6 @@ class HamsaDemoApp extends StatelessWidget {
         fontFamily: 'Roboto',
       ),
       home: const VoiceAgentScreen(),
-    );
-  }
-}
-
-// ai chatting Orb Animation Painter
-class OrbPainter extends CustomPainter {
-  final double animValue;
-  final bool isActive;
-  final Color baseColor;
-
-  OrbPainter({required this.animValue, required this.isActive, required this.baseColor});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final maxRadius = size.width / 2;
-
-    if (isActive) {
-      // outer glow rings
-      for (int i = 3; i >= 0; i--) {
-        final ringProgress = (animValue + i * 0.25) % 1.0;
-        final ringRadius = maxRadius * (0.5 + ringProgress * 0.5);
-        final opacity = (1.0 - ringProgress) * 0.3;
-
-        final ringPaint = Paint()
-          ..color = baseColor.withValues(alpha: opacity)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2;
-        canvas.drawCircle(center, ringRadius, ringPaint);
-      }
-    }
-
-    // core glow
-    final glowPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          baseColor.withValues(alpha: isActive ? 0.9 : 0.4),
-          baseColor.withValues(alpha: isActive ? 0.5 : 0.15),
-          Colors.transparent,
-        ],
-        stops: const [0.0, 0.5, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: maxRadius));
-    canvas.drawCircle(center, maxRadius, glowPaint);
-
-    // inner core
-    final corePaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          Colors.white.withValues(alpha: isActive ? 0.9 : 0.4),
-          baseColor.withValues(alpha: isActive ? 0.7 : 0.3),
-        ],
-      ).createShader(Rect.fromCircle(center: center, radius: maxRadius * 0.3));
-    final coreRadius = maxRadius * 0.3 * (isActive ? (0.85 + 0.15 * math.sin(animValue * 2 * math.pi)) : 1.0);
-    canvas.drawCircle(center, coreRadius, corePaint);
-  }
-
-  @override
-  bool shouldRepaint(OrbPainter oldDelegate) =>
-      oldDelegate.animValue != animValue || oldDelegate.isActive != isActive;
-}
-
-// orb Widget
-class AnimatedOrb extends StatefulWidget {
-  final bool isActive;
-  final Color color;
-
-  const AnimatedOrb({super.key, required this.isActive, required this.color});
-
-  @override
-  State<AnimatedOrb> createState() => _AnimatedOrbState();
-}
-
-class _AnimatedOrbState extends State<AnimatedOrb> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 2),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        return CustomPaint(
-          size: const Size(220, 220),
-          painter: OrbPainter(
-            animValue: _controller.value,
-            isActive: widget.isActive,
-            baseColor: widget.color,
-          ),
-        );
-      },
     );
   }
 }
@@ -175,7 +73,7 @@ class _VoiceAgentScreenState extends ConsumerState<VoiceAgentScreen> {
     }
 
     // ── TEMPORARY HARDCODE FOR UI TESTING ──────────
-    const testAgentId = '29bdaff5-ae7d-43d6-aaf0-907d351f7fe3';
+    const testAgentId = 'e90a3e5e-7691-4d88-af69-79987cfa67fa';
     const testApiKey  = '6f1c2779-02b2-42d5-9604-fce7d0f75643'; // Using previous kiosk key
 
     ref.read(voiceAgentProvider.notifier).connect(
@@ -596,270 +494,212 @@ class _VoiceAgentScreenState extends ConsumerState<VoiceAgentScreen> {
     );
   }
 
-  /// Wraps the regular call panel with the interactive overlay on top.
+  /// Uses a unified column layout for transcription, tools/orb, and pill controls.
   Widget _buildInteractiveCallPanel(VoiceAgentState voiceState) {
-    return Stack(
-      children: [
-        _buildCallPanel(voiceState),
-        if (voiceState.isInteractive)
-          InteractiveOverlay(
-            toolCall: voiceState.activeToolCall,
-            onResult: (result) {
-              ref.read(voiceAgentProvider.notifier).submitToolResult(result);
-            },
-          ),
-      ],
-    );
+    return _buildCallPanel(voiceState);
   }
 
   Widget _buildCallPanel(VoiceAgentState voiceState) {
+    final isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
     final isConnecting = voiceState.status == ConnectionStatus.connecting;
-    final isAgentSpeaking = voiceState.isAgentSpeaking;
+    final isAgentSpeaking = voiceState.agentState == HamsaAgentState.speaking;
     final orbColor = isConnecting
-        ? const Color(0xFF4F8FFF)
-        : isAgentSpeaking
-            ? const Color(0xFF7B4FFF)
-            : const Color(0xFF4FD1FF);
+        ? const Color(0xFF7B4FFF)
+        : voiceState.agentState == HamsaAgentState.thinking
+            ? const Color(0xFFE5A823) // Yellow/Orange for thinking
+            : isAgentSpeaking
+                ? const Color(0xFF4FFFB0)
+                : const Color(0xFF7B4FFF);
+
+    String agentStatusText = '';
+    if (!isConnecting) {
+      switch (voiceState.agentState) {
+        case HamsaAgentState.listening:
+          agentStatusText = 'Listening...';
+          break;
+        case HamsaAgentState.thinking:
+          agentStatusText = 'Thinking...';
+          break;
+        case HamsaAgentState.speaking:
+          agentStatusText = 'Speaking...';
+          break;
+        case HamsaAgentState.initializing:
+          agentStatusText = 'Initializing...';
+          break;
+        case HamsaAgentState.idle:
+        default:
+          agentStatusText = 'Idle';
+          break;
+      }
+    }
 
     return Column(
       children: [
+        // Transcription area at the top
+        if (voiceState.agentContext != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+            child: Text(
+              voiceState.agentContext!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF9999BB),
+                fontSize: 14,
+                height: 1.5,
+              ),
+            ),
+          ),
+          
         Expanded(
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Column(
-              children: [
-                const SizedBox(height: 10),
-                // Orb
-                SizedBox(
-                  height: 160,
-                  width: 160,
-                  child: AnimatedOrb(
-                    isActive: isAgentSpeaking && !isConnecting,
-                    color: orbColor,
-                  ),
-                ),
-                const SizedBox(height: 16),
-
-                // agent state label
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 300),
-                  child: Text(
-                    isConnecting
-                        ? 'Initializing...'
-                        : voiceState.isPaused
-                            ? 'Conversation Paused'
-                            : isAgentSpeaking
-                                ? 'Agent is speaking'
-                                : 'Agent is listening',
-                    key: ValueKey(isConnecting ? 0 : voiceState.isPaused ? 3 : isAgentSpeaking ? 1 : 2),
-                    style: TextStyle(
-                      color: isConnecting
-                          ? const Color(0xFF7B7BA0)
-                          : voiceState.isPaused
-                              ? Colors.orangeAccent
-                              : isAgentSpeaking
-                                  ? const Color(0xFFAA88FF)
-                                  : const Color(0xFF4FD1FF),
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.5,
+          child: Center(
+            child: voiceState.isInteractive && voiceState.toolCalls.isNotEmpty && voiceState.currentToolIndex < voiceState.toolCalls.length
+                ? SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InteractiveOverlay(
+                          toolCall: voiceState.toolCalls[voiceState.currentToolIndex],
+                          onResult: (result) {
+                            ref.read(voiceAgentProvider.notifier).submitToolResult(result);
+                          },
+                        ),
+                        if (voiceState.toolCalls.length > 1) ...[
+                          const SizedBox(height: 24),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: List.generate(voiceState.toolCalls.length, (index) {
+                              final isActive = index == voiceState.currentToolIndex;
+                              return AnimatedContainer(
+                                duration: const Duration(milliseconds: 300),
+                                margin: const EdgeInsets.symmetric(horizontal: 4),
+                                width: isActive ? 24 : 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: isActive ? const Color(0xFFAAAADD) : Colors.white.withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                              );
+                            }),
+                          ),
+                        ],
+                      ],
                     ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-
-                if (!isConnecting) ...[
-                  // main Controls Row
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      _buildControlButton(
-                        icon: voiceState.isMicMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                        label: voiceState.isMicMuted ? 'Unmute' : 'Mute',
-                        color: voiceState.isMicMuted ? Colors.redAccent.withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.05),
-                        iconColor: voiceState.isMicMuted ? Colors.redAccent : Colors.white70,
-                        onTap: () => ref.read(voiceAgentProvider.notifier).toggleMute(),
-                      ),
-                      _buildControlButton(
-                        icon: voiceState.isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                        label: voiceState.isPaused ? 'Resume' : 'Pause',
-                        color: voiceState.isPaused ? const Color(0xFF4FFF8F).withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.05),
-                        iconColor: voiceState.isPaused ? const Color(0xFF4FFF8F) : Colors.white70,
-                        onTap: () => ref.read(voiceAgentProvider.notifier).togglePause(),
-                      ),
-                      _buildControlButton(
-                        icon: voiceState.isSpeakerOn ? Icons.volume_up_rounded : Icons.phone_android_rounded,
-                        label: voiceState.isSpeakerOn ? 'Speaker' : 'Earpiece',
-                        color: voiceState.isSpeakerOn ? const Color(0xFF7B4FFF).withValues(alpha: 0.2) : Colors.white.withValues(alpha: 0.05),
-                        iconColor: voiceState.isSpeakerOn ? const Color(0xFF7B4FFF) : Colors.white70,
-                        onTap: () => ref.read(voiceAgentProvider.notifier).toggleSpeaker(),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-
-                  // volume Slider
-                  Column(
-                    children: [
-                      Row(
+                  )
+                : isConnecting
+                    ? const Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.volume_mute, size: 12, color: Color(0xFF5C5C7A)),
-                          Expanded(
-                            child: SliderTheme(
-                              data: SliderThemeData(
-                                trackHeight: 2,
-                                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                                overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-                                activeTrackColor: const Color(0xFF7B4FFF),
-                                inactiveTrackColor: Colors.white.withValues(alpha: 0.1),
-                                thumbColor: Colors.white,
-                              ),
-                              child: Slider(
-                                value: voiceState.volume,
-                                onChanged: (val) => ref.read(voiceAgentProvider.notifier).setVolume(val),
+                          CircularProgressIndicator(color: Color(0xFF7B4FFF)),
+                          SizedBox(height: 16),
+                          Text('Initializing...', style: TextStyle(color: Color(0xFF7B7BA0))),
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(100),
+                            child: SizedBox(
+                              height: 180,
+                              width: 180,
+                              child: ShaderOrbWidget(
+                                agentState: voiceState.agentState,
+                                baseColor: orbColor,
+                                audioLevel: voiceState.volume,
                               ),
                             ),
                           ),
-                          const Icon(Icons.volume_up, size: 12, color: Color(0xFF5C5C7A)),
+                          const SizedBox(height: 16),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            child: Text(
+                              agentStatusText,
+                              key: ValueKey(agentStatusText),
+                              style: TextStyle(
+                                color: orbColor.withValues(alpha: 0.8),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ),
                         ],
                       ),
-                      const Text('Agent Volume', style: TextStyle(color: Color(0xFF5C5C7A), fontSize: 9)),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Dialer Section — hidden for now
-                  // const Text(
-                  //   'DIAL PAD (DTMF)',
-                  //   style: TextStyle(color: Color(0xFF5C5C7A), fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.bold),
-                  // ),
-                  // const SizedBox(height: 12),
-                  // _buildDialPad(),
-                  // const SizedBox(height: 20),
-                ],
-              ],
-            ),
           ),
         ),
-        // persistent Hang Up Button at the bottom
-        Container(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Colors.transparent, const Color(0xFF0A0A14).withValues(alpha: 0.8)],
+
+        // Controls pill at the bottom
+        AnimatedOpacity(
+          opacity: isKeyboardOpen ? 0.0 : 1.0,
+          duration: const Duration(milliseconds: 200),
+          child: IgnorePointer(
+            ignoring: isKeyboardOpen,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 24),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF1E1E2E),
+                    borderRadius: BorderRadius.circular(40),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.3),
+                        blurRadius: 20,
+                        offset: const Offset(0, 10),
+                      )
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildPillButton(
+                        icon: voiceState.isMicMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                        iconColor: voiceState.isMicMuted ? Colors.redAccent : Colors.white,
+                        onTap: () => ref.read(voiceAgentProvider.notifier).toggleMute(),
+                      ),
+                      // Separator
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 12),
+                        height: 24,
+                        width: 1,
+                        color: Colors.white.withValues(alpha: 0.1),
+                      ),
+                      _buildPillButton(
+                        icon: Icons.phone_disabled_rounded,
+                        iconColor: const Color(0xFFFF3B55),
+                        onTap: _disconnect,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
-          child: _buildControlButton(
-            icon: Icons.call_end_rounded,
-            label: 'Hang Up',
-            color: const Color(0xFFFF3B55),
-            iconColor: Colors.white,
-            size: 60,
-            iconSize: 26,
-            shadow: const Color(0xFFFF3B55),
-            onTap: _disconnect,
           ),
         ),
       ],
     );
   }
 
-  Widget _buildDialPad() {
-    final keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
-    return Container(
-      width: 220,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.02),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.04)),
-      ),
-      child: GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          childAspectRatio: 1.4,
-        ),
-        itemCount: keys.length,
-        itemBuilder: (context, index) {
-          return InkWell(
-            onTap: () {
-              HapticFeedback.lightImpact();
-              ref.read(voiceAgentProvider.notifier).sendDTMF(keys[index]);
-            },
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.04),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                keys[index],
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildControlButton({
+  Widget _buildPillButton({
     required IconData icon,
-    required String label,
-    required Color color,
     required Color iconColor,
     required VoidCallback onTap,
-    double size = 50,
-    double iconSize = 20,
-    Color? shadow,
   }) {
     return GestureDetector(
       onTap: () {
         HapticFeedback.mediumImpact();
         onTap();
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            width: size,
-            height: size,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color,
-              boxShadow: shadow != null
-                  ? [
-                      BoxShadow(
-                        color: shadow.withValues(alpha: 0.3),
-                        blurRadius: 12,
-                        spreadRadius: 1,
-                        offset: const Offset(0, 4),
-                      )
-                    ]
-                  : [],
-            ),
-            child: Icon(icon, color: iconColor, size: iconSize),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Color(0xFF5C5C7A),
-              fontSize: 9,
-              letterSpacing: 0.5,
-            ),
-          ),
-        ],
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: Colors.white.withValues(alpha: 0.05),
+        ),
+        child: Icon(icon, color: iconColor, size: 24),
       ),
     );
   }
+
 }
